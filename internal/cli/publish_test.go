@@ -1,10 +1,55 @@
 package cli
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestRunPublishPrintsLiveURLs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	cfgPath, err := configPath()
+	if err != nil {
+		t.Fatalf("configPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatalf("create config dir: %v", err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"token":"test-token"}`), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/u/project/p1/site/s1/publish":
+			_, _ = w.Write([]byte(`"ok"`))
+		case "/api/u/project/p1/site/s1/publish/state":
+			_, _ = w.Write([]byte(`{"system_domain":"s1.site.talizen.com","publish_targets":["s1.site.talizen.com","www.example.com"]}`))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("TALIZEN_API_HOST", server.URL)
+
+	output := captureStdout(t, func() {
+		err = runPublish(context.Background(), []string{"--site_id=p1/s1"})
+	})
+	if err != nil {
+		t.Fatalf("runPublish: %v", err)
+	}
+	for _, want := range []string{"Published p1/s1", "Live: https://s1.site.talizen.com", "Live: https://www.example.com"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("output missing %q: %q", want, output)
+		}
+	}
+}
 
 func TestReleaseTag(t *testing.T) {
 	tests := []struct {

@@ -199,14 +199,21 @@ func (c *Client) GetProjectList(ctx context.Context) (ProjectListResponse, error
 	return ret, nil
 }
 
-func (c *Client) CreateProject(ctx context.Context, project CreateProjectRequest) (string, error) {
-	var ret IDResponse
+// CreateProjectResponse is what POST /api/u/project returns. Older backends
+// return only the id, so SiteList may be empty.
+type CreateProjectResponse struct {
+	ID       FlexID `json:"id"`
+	SiteList []Site `json:"site_list"`
+}
+
+func (c *Client) CreateProject(ctx context.Context, project CreateProjectRequest) (CreateProjectResponse, error) {
+	var ret CreateProjectResponse
 	err := c.do(ctx, http.MethodPost, "/api/u/project", nil, project, &ret)
 	if err != nil {
-		return "", err
+		return CreateProjectResponse{}, err
 	}
 
-	return ret.ID, nil
+	return ret, nil
 }
 
 type ContentApp struct {
@@ -592,6 +599,23 @@ func (c *Client) PublishSite(ctx context.Context, projectID string, siteID strin
 	}
 
 	return c.do(ctx, http.MethodPost, path, nil, body, nil)
+}
+
+// SitePublishState is the part of GET .../publish/state the CLI uses to show
+// where a published site is live.
+type SitePublishState struct {
+	SystemDomain   string   `json:"system_domain"`
+	PublishTargets []string `json:"publish_targets"`
+}
+
+func (c *Client) GetSitePublishState(ctx context.Context, projectID string, siteID string) (SitePublishState, error) {
+	path := fmt.Sprintf("/api/u/project/%s/site/%s/publish/state", url.PathEscape(projectID), url.PathEscape(siteID))
+	var ret SitePublishState
+	if err := c.do(ctx, http.MethodGet, path, nil, nil, &ret); err != nil {
+		return SitePublishState{}, err
+	}
+
+	return ret, nil
 }
 
 func StringPtr(v string) *string {

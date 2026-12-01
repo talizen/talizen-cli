@@ -203,12 +203,12 @@ func runProjectCreate(ctx context.Context, args []string) error {
 		return fmt.Errorf("project create requires --name")
 	}
 
-	client, _, err := clientFromConfig()
+	client, cfg, err := clientFromConfig()
 	if err != nil {
 		return err
 	}
 
-	id, err := client.CreateProject(ctx, talizen.CreateProjectRequest{
+	created, err := client.CreateProject(ctx, talizen.CreateProjectRequest{
 		Name:   projectName,
 		FromID: strings.TrimSpace(*fromID),
 		TplID:  *tplID,
@@ -216,9 +216,36 @@ func runProjectCreate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	id := string(created.ID)
 
 	fmt.Printf("Created project %s\t%s\n", id, projectName)
+
+	sites := created.SiteList
+	if len(sites) == 0 {
+		// Older backends return only the project id; look the sites up instead.
+		sites, _ = projectSites(ctx, client, id)
+	}
+	webHost := defaultWebHost(cfg.APIHost)
+	for _, site := range sites {
+		fmt.Printf("Site: %s/%s\n", id, site.ID)
+		fmt.Printf("Editor: %s\n", siteEditorURL(webHost, id, site.ID))
+	}
+
 	return nil
+}
+
+func projectSites(ctx context.Context, client *talizen.Client, projectID string) ([]talizen.Site, error) {
+	list, err := client.GetProjectList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range list.List {
+		if p.ID == projectID {
+			return p.SiteList, nil
+		}
+	}
+
+	return nil, nil
 }
 
 func runPull(ctx context.Context, args []string) error {
@@ -395,7 +422,36 @@ func runPublish(ctx context.Context, args []string) error {
 	}
 
 	fmt.Printf("Published %s/%s\n", projectID, realSiteID)
+	// Best effort: the publish itself succeeded, so a failed lookup only skips the URLs.
+	if state, err := client.GetSitePublishState(ctx, projectID, realSiteID); err == nil {
+		for _, u := range publishedSiteURLs(state) {
+			fmt.Printf("Live: %s\n", u)
+		}
+	}
 	return nil
+}
+
+func publishedSiteURLs(state talizen.SitePublishState) []string {
+	hosts := state.PublishTargets
+	if len(hosts) == 0 && state.SystemDomain != "" {
+		hosts = []string{state.SystemDomain}
+	}
+
+	urls := make([]string, 0, len(hosts))
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		if !strings.Contains(h, "://") {
+			h = "https://" + h
+		}
+		urls = append(urls, h)
+	}
+
+	return urls
 }
 
 func releaseTag(rawVersion string) (string, error) {

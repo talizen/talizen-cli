@@ -42,7 +42,7 @@ func TestRunProjectCreate(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"project_123"}`))
+		_, _ = w.Write([]byte(`{"id":"project_123","site_list":[{"id":"site_456","name":"Home"}]}`))
 	}))
 	defer server.Close()
 	t.Setenv("TALIZEN_API_HOST", server.URL)
@@ -68,6 +68,52 @@ func TestRunProjectCreate(t *testing.T) {
 		t.Fatalf("tpl_id = %#v, want 42", got)
 	}
 	if !strings.Contains(output, "Created project project_123\tTest Project") {
+		t.Fatalf("output = %q", output)
+	}
+	if !strings.Contains(output, "Site: project_123/site_456") {
+		t.Fatalf("output missing site ref: %q", output)
+	}
+	if !strings.Contains(output, "/editor/project/project_123/site/site_456") {
+		t.Fatalf("output missing editor url: %q", output)
+	}
+}
+
+// Older backends return only the id: the site is looked up in the project list.
+func TestRunProjectCreateFallsBackToProjectList(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	cfgPath, err := configPath()
+	if err != nil {
+		t.Fatalf("configPath: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatalf("create config dir: %v", err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"token":"test-token"}`), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/u/project":
+			_, _ = w.Write([]byte(`{"id":"project_123"}`))
+		case "/api/u/project_list":
+			_, _ = w.Write([]byte(`{"total":1,"list":[{"id":"project_123","name":"P","site_list":[{"id":"site_789"}]}]}`))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("TALIZEN_API_HOST", server.URL)
+
+	output := captureStdout(t, func() {
+		err = runProjectCreate(context.Background(), []string{"--name=P"})
+	})
+	if err != nil {
+		t.Fatalf("runProjectCreate: %v", err)
+	}
+	if !strings.Contains(output, "Site: project_123/site_789") {
 		t.Fatalf("output = %q", output)
 	}
 }
